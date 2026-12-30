@@ -1,0 +1,53 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isPlatformAdmin() {
+      return request.auth != null
+        && exists(/databases/$(database)/documents/platform/admin)
+        && get(/databases/$(database)/documents/platform/admin).data.uid == request.auth.uid
+        && request.auth.token.firebase.sign_in_provider == 'custom'
+        && request.auth.token.patioGoRole == 'platformAdmin'
+        && request.auth.token.patioGoAdminVersion == get(/databases/$(database)/documents/platform/admin).data.version;
+    }
+
+    function isCompanyUser(companyId) {
+      return request.auth != null
+        && request.auth.token.firebase.sign_in_provider == 'custom'
+        && request.auth.token.patioGoRole == 'company'
+        && request.auth.token.patioGoCompany == companyId
+        && validCompanyUser(companyId, request.auth.token.patioGoUsername);
+    }
+
+    function validCompanyUser(companyId, username) {
+      let user = get(/databases/$(database)/documents/platformUsers/$(username)).data;
+      return user.role == 'company'
+        && user.companyId == companyId
+        && user.uid == request.auth.uid
+        && user.version == request.auth.token.patioGoCompanyVersion;
+    }
+
+    function validCompany() {
+      let settings = request.resource.data.settings;
+      return request.resource.data.keys().hasOnly(['settings'])
+        && settings is map
+        && settings.name is string
+        && settings.name.size() > 0
+        && settings.document is string
+        && settings.document.matches('[0-9./ -]+');
+    }
+
+    match /platform/admin {
+      allow get: if isPlatformAdmin();
+    }
+
+    match /businesses/{companyId} {
+      allow get: if isPlatformAdmin() || isCompanyUser(companyId);
+      allow list: if isPlatformAdmin();
+      allow create: if isPlatformAdmin() && validCompany()
+        && companyId.matches('[0-9]{14}')
+        && request.resource.data.settings.document == companyId;
+      allow update: if (isPlatformAdmin() || isCompanyUser(companyId)) && validCompany()
+        && request.resource.data.settings.document == resource.data.settings.document;
+    }
+  }
+}
