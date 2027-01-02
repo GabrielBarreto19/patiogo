@@ -1,22 +1,65 @@
+import { useEffect, useMemo, useState } from 'react'
 import { dateLabel, money } from './data'
 import DeveloperCredit from './DeveloperCredit'
 
+function PdfActions({ company, order, details, vehicle }) {
+  const [pdf, setPdf] = useState(null)
+  const [error, setError] = useState('')
+  const filename = 'OS-' + (vehicle?.plate || order.id).replace(/[^a-zA-Z0-9-]/g, '') + '-' + order.date + '.pdf'
+
+  useEffect(() => {
+    let active = true
+    let url
+    import('./orderPdf').then(({ orderPdf }) => {
+      if (!active) return
+      const blob = orderPdf({ company, order, details })
+      url = URL.createObjectURL(blob)
+      const file = new File([blob], filename, { type: 'application/pdf' })
+      setPdf({ url, file })
+    }).catch(() => {
+      if (active) setError('Não foi possível gerar o PDF. Tente imprimir a OS.')
+    })
+    return () => {
+      active = false
+      if (url) URL.revokeObjectURL(url)
+    }
+  }, [company, order, details, filename])
+
+  async function share() {
+    setError('')
+    try {
+      await navigator.share({ files: [pdf.file] })
+    } catch (failure) {
+      if (failure.name !== 'AbortError') setError('Salve o PDF e anexe o arquivo pelo WhatsApp.')
+    }
+  }
+
+  return <>
+    {pdf ? <a className="button primary" href={pdf.url} download={filename}>Salvar PDF</a>
+      : !error && <span role="status">Preparando PDF…</span>}
+    {pdf && navigator.share && navigator.canShare?.({ files: [pdf.file] }) && <button onClick={share}>Compartilhar</button>}
+    <button onClick={() => window.print()}>Imprimir</button>
+    {error && <p role="alert" className="error">{error}</p>}
+  </>
+}
+
 export default function OrderDocument({ order, company, customer, vehicle, onClose }) {
   const original = order.originalPriceCents ?? order.priceCents
-  const details = [
+  const details = useMemo(() => [
     ['Cliente', customer?.name],
     ['Veículo', vehicle?.model],
+    ...(order.vehicleSize ? [['Porte', order.vehicleSize]] : []),
     ['Placa', vehicle?.plate],
     ['Data', dateLabel(order.date) + ' às ' + order.time],
-  ]
+  ], [customer, vehicle, order])
   return <div className="document-view">
     <header className="document-toolbar">
       <button onClick={onClose}>Voltar</button>
-      <button className="primary" onClick={() => window.print()}>Imprimir / salvar PDF</button>
+      <PdfActions company={company} order={order} details={details} vehicle={vehicle} />
     </header>
     <article className="os-document" style={{ '--document-accent': company.printColor || '#246b55' }}>
       <header className="os-company">
-        <span className="os-mark" aria-hidden="true">{company.name.slice(0, 2).toUpperCase()}</span>
+        {company.logo ? <img className="os-logo" src={company.logo} alt="Logo da empresa" /> : <span className="os-mark" aria-hidden="true">{company.name.slice(0, 2).toUpperCase()}</span>}
         <div>
           <strong>{company.name}</strong>
           <p>CNPJ {company.document || 'a configurar'}</p>

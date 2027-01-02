@@ -105,7 +105,7 @@ fieldset { border: 1px solid var(--control-border); border-radius: 8px; margin: 
 .company-choice > span:nth-child(2) { min-width: 0; }
 .company-action { margin-left: auto; color: var(--accent-text, var(--accent)); }
 .document-view { width: min(100% - 1.5rem, 850px); margin: 1rem auto 2rem; }
-.document-toolbar { display: flex; justify-content: space-between; gap: .5rem; margin-bottom: 1rem; }
+.document-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-start; gap: .5rem; margin-bottom: 1rem; }
 .os-document { border-radius: 14px; padding: clamp(1rem, 5vw, 3rem); background: #fff; color: #152420; overflow-wrap: anywhere; }
 .os-company { display: flex; gap: clamp(.65rem, 3vw, 1.35rem); align-items: center; border-bottom: 2px solid var(--document-accent); padding-bottom: 1.15rem; }
 .os-company strong { font-size: clamp(1.2rem, 3vw, 1.65rem); }
@@ -332,4 +332,17 @@ fieldset { border: 1px solid var(--control-border); border-radius: 8px; margin: 
 .admin-screen > .developer-credit { margin-top: 0; }
 @media print {
   .developer-credit { display: none; }
+}
+.pricing-fields { display: grid; gap: .8rem; align-content: start; min-width: 0; }
+.pricing-fields small { margin: 0; color: var(--success-text); }
+.logo-field { min-width: 0; }
+.logo-field img { display: block; margin-top: .75rem; width: 140px; height: 90px; object-fit: contain; background: white; border-radius: 8px; padding: .4rem; }
+.os-logo { width: 24%; max-width: 130px; height: 84px; object-fit: contain; flex-shrink: 0; }
+
+.document-toolbar .primary { margin-left: auto; }
+.document-toolbar .error { width: 100%; }
+@media screen and (max-width: 560px) {
+  .document-toolbar { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .document-toolbar .primary { margin: 0; }
+  .document-toolbar .error { grid-column: 1 / -1; }
 }
