@@ -40,6 +40,36 @@ service cloud.firestore {
       allow get: if isPlatformAdmin();
     }
 
+    match /businesses/{companyId}/records/{key} {
+      function canAccess() {
+        return (isPlatformAdmin() || isCompanyUser(companyId))
+          && exists(/databases/$(database)/documents/businesses/$(companyId));
+      }
+
+      function validRecord() {
+        let data = request.resource.data;
+        return data.keys().hasOnly(['type', 'record'])
+          && data.type in ['customers', 'vehicles', 'services', 'staff', 'quotes', 'orders', 'payments', 'expenses', 'requests']
+          && data.record is map
+          && data.record.id is string
+          && data.record.id.matches('[a-zA-Z0-9_-]{1,128}')
+          && key == data.type + '_' + data.record.id;
+      }
+
+      allow read: if canAccess();
+      allow create, update: if canAccess() && (
+        (key == 'revision' && request.resource.data.keys().hasOnly(['value'])
+          && request.resource.data.value is int && request.resource.data.value > 0)
+        || validRecord()
+        || (key.matches('orders_[a-zA-Z0-9_-]+_photo_[0-9]+_[0-9]+')
+          && request.resource.data.keys().hasOnly(['type', 'content'])
+          && request.resource.data.type == 'photo'
+          && request.resource.data.content is string
+          && request.resource.data.content.size() <= 700000)
+      );
+      allow delete: if canAccess() && resource.data.type == 'photo';
+    }
+
     match /businesses/{companyId} {
       allow get: if isPlatformAdmin() || isCompanyUser(companyId);
       allow list: if isPlatformAdmin();

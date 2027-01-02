@@ -346,3 +346,5 @@ fieldset { border: 1px solid var(--control-border); border-radius: 8px; margin: 
   .document-toolbar .primary { margin: 0; }
   .document-toolbar .error { grid-column: 1 / -1; }
 }
+.migration { padding: 1rem; margin-bottom: 1rem; }
+.migration p { margin: .6rem 0 1rem; color: var(--secondary); }

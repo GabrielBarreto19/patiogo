@@ -1,7 +1,6 @@
 import { onAuthStateChanged, signOut } from 'firebase/auth'
 import { auth, createCloudCompany, createCompanyUser, isPlatformAdmin, signInAccount, watchCompanies, watchCompany } from './firebase'
 import { useEffect, useState } from 'react'
-import { loadDirectory } from './data'
 import DeveloperCredit from './DeveloperCredit'
 
 export function Brand() {
@@ -59,7 +58,6 @@ export default function Administration({ children, themeToggle }) {
   const [busy, setBusy] = useState(false)
   const [companies, setCompanies] = useState(null)
   const [cloudCompany, setCloudCompany] = useState(() => sessionStorage.getItem('patiogo:cloud-company'))
-  const [directory] = useState(loadDirectory)
   const [hash, setHash] = useState(() => location.hash)
   const [adding, setAdding] = useState(false)
   const [error, setError] = useState('')
@@ -194,10 +192,9 @@ export default function Administration({ children, themeToggle }) {
   }
 
   const publicId = hash.match(/^#vitrine\/([a-z0-9-]+)$/)?.[1]
-  if (publicId && directory.includes(publicId)) return children({ key: 'public-' + publicId, companyId: publicId, publicView: true })
 
   const selected = companies?.find(item => item.id === (admin ? cloudCompany : account?.companyId))
-  if (account && selected) return children({ key: 'cloud-' + selected.id, companyId: selected.id, cloudSettings: selected.settings, switchCompany: admin ? switchCompany : undefined, logout })
+  if (account && selected) return children({ key: 'cloud-' + selected.id, companyId: selected.id, publicView: publicId === selected.id, cloudSettings: selected.settings, switchCompany: admin ? switchCompany : undefined, logout })
 
   const loading = checking || (account && !companies)
   if (loading || !admin) return <LoginScreen themeToggle={themeToggle} loading={loading} error={error} busy={busy} onLogin={login} />

@@ -1,6 +1,7 @@
 import { initializeApp } from 'firebase/app'
 import { browserSessionPersistence, getAuth, setPersistence, signInWithCustomToken } from 'firebase/auth'
 import { collection, doc, getDocFromServer, getFirestore, onSnapshot, runTransaction, updateDoc } from 'firebase/firestore'
+import { restoreRecords, serializeRecords } from './records'
 import { firebaseConfig } from '../config.js'
 
 const app = initializeApp(firebaseConfig)
@@ -83,4 +84,36 @@ export async function createCloudCompany(id, settings) {
 
 export async function saveCloudSettings(id, settings) {
   await updateDoc(doc(db, 'businesses', id), { settings })
+}
+
+export function watchRecords(companyId, onRecords, onError) {
+  const records = collection(db, 'businesses', companyId, 'records')
+  return onSnapshot(records, { includeMetadataChanges: true }, snapshot => {
+    if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) return
+    const documents = new Map(snapshot.docs.map(item => [item.id, item.data()]))
+    try {
+      onRecords({ data: restoreRecords(documents), revision: documents.get('revision')?.value ?? 0 })
+    } catch {
+      onError()
+    }
+  }, onError)
+}
+
+export async function saveRecords(companyId, current, next, revision) {
+  const records = collection(db, 'businesses', companyId, 'records')
+  const version = doc(records, 'revision')
+  const before = serializeRecords(current)
+  const after = serializeRecords(next)
+  const changes = [...after].filter(([key, value]) => JSON.stringify(before.get(key)) !== JSON.stringify(value))
+  const removed = [...before.keys()].filter(key => !after.has(key))
+  if (!changes.length && !removed.length) return
+  await runTransaction(db, async transaction => {
+    const stored = await transaction.get(version)
+    if ((stored.data()?.value ?? 0) !== revision) {
+      throw new Error('Os dados foram atualizados em outro aparelho. Confira as alterações e tente novamente.')
+    }
+    for (const [key, value] of changes) transaction.set(doc(records, key), value)
+    for (const key of removed) transaction.delete(doc(records, key))
+    transaction.set(version, { value: revision + 1 })
+  })
 }

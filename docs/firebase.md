@@ -22,4 +22,4 @@ Se o projeto ainda não tiver inicializado o Firebase Authentication, abra **Fir
 
 Os endpoints `POST /api/auth/login` e `POST /api/auth/company-user` funcionam no Vite para desenvolvimento e como funções Node na Vercel. Uma hospedagem que serve apenas o conteúdo de `dist/` precisa disponibilizar esses endpoints no mesmo domínio. Para expirar registros de tentativas de login, o Firestore pode usar TTL no campo `expireAt` da coleção `platformLoginLimits`.
 
-O catálogo de empresas e os dados cadastrais exibidos na OS vêm do Firestore. Clientes, veículos, agenda, serviços, ordens e financeiro continuam no armazenamento deste navegador.
+O catálogo de empresas e os dados cadastrais exibidos na OS vêm do Firestore. Os registros operacionais ficam em `businesses/{cnpj}/records`. Para trazer cadastros antigos, abra a empresa no navegador e endereço originais e selecione **Importar cadastros**. O sistema preserva registros existentes com o mesmo ID.

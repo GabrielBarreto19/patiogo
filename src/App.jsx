@@ -1,9 +1,10 @@
 import { sizes, servicePrice, originalPrice, serviceSummary } from './pricing'
-import { useEffect, useState } from 'react'
-import { daysBefore, dateLabel, loadBusiness, money, saveBusiness, statuses, today } from './data'
+import { useEffect, useMemo, useState } from 'react'
+import { daysBefore, dateLabel, money, statuses, today } from './data'
 import Administration, { Brand } from './Administration'
 import OrderDocument from './OrderDocument'
-import { saveCloudSettings } from './firebase'
+import { emptyRecords, mergeLegacyRecords, readLegacyRecords } from './records'
+import { watchRecords, saveRecords, saveCloudSettings } from './firebase'
 import './App.css'
 import DeveloperCredit from './DeveloperCredit'
 
@@ -59,14 +60,14 @@ const pageInfo = {
 }
 const fields = {
   customers: [['name', 'Nome'], ['phone', 'Telefone', 'tel']],
-  vehicles: [['customerId', 'Proprietário', 'customers'], ['model', 'Marca e modelo'], ['plate', 'Placa'], ['size', 'Porte', 'sizes'], ['color', 'Cor']],
-  services: [['name', 'Nome do serviço'], ['pricing', 'Tipo de preço', 'pricing'], ['minutes', 'Duração (min)', 'number'], ['commission', 'Comissão (%)', 'percent']],
+  vehicles: [['customerId', 'Proprietário', 'customers'], ['model', 'Marca e modelo'], ['plate', 'Placa'], ['vehicleType', 'Tipo de veículo', 'vehicleTypes'], ['size', 'Porte', 'sizes'], ['color', 'Cor']],
+  services: [['name', 'Nome do serviço'], ['vehicleType', 'Aplicação', 'serviceTypes'], ['pricing', 'Tipo de preço', 'pricing'], ['minutes', 'Duração (min)', 'number'], ['commission', 'Comissão (%)', 'percent']],
   orders: [['vehicleId', 'Veículo', 'vehicles'], ['serviceId', 'Serviço', 'services'], ['finalPrice', 'Valor final negociado (R$)', 'currency'], ['date', 'Data', 'date'], ['time', 'Horário', 'time'], ['status', 'Status', 'statuses'], ['staffId', 'Responsável', 'staff'], ['condition', 'Checklist de entrada', 'checks'], ['damage', 'Avarias identificadas', 'textarea'], ['notes', 'Observações', 'textarea'], ['photos', 'Fotos da entrada', 'photos']],
   payments: [['orderId', 'Ordem de serviço', 'payable'], ['amountCents', 'Valor (R$)', 'currency'], ['date', 'Data', 'date'], ['method', 'Forma de pagamento', 'methods']],
   staff: [['name', 'Nome'], ['role', 'Perfil previsto', 'roles']],
   expenses: [['name', 'Descrição'], ['amountCents', 'Valor (R$)', 'currency'], ['date', 'Data', 'date']],
   quotes: [['vehicleId', 'Veículo', 'vehicles'], ['serviceId', 'Serviço', 'services'], ['priceCents', 'Valor proposto (R$)', 'currency'], ['date', 'Data sugerida', 'date'], ['time', 'Horário sugerido', 'time']],
-  requests: [['name', 'Nome'], ['phone', 'Telefone', 'tel'], ['model', 'Veículo'], ['plate', 'Placa'], ['size', 'Porte', 'sizes'], ['serviceId', 'Serviço', 'services'], ['date', 'Data desejada', 'date'], ['time', 'Horário desejado', 'time']],
+  requests: [['name', 'Nome'], ['phone', 'Telefone', 'tel'], ['model', 'Veículo'], ['plate', 'Placa'], ['vehicleType', 'Tipo de veículo', 'vehicleTypes'], ['size', 'Porte', 'sizes'], ['serviceId', 'Serviço', 'services'], ['date', 'Data desejada', 'date'], ['time', 'Horário desejado', 'time']],
   settings: [['name', 'Nome do estabelecimento'], ['phone', 'Telefone', 'tel'], ['address', 'Endereço'], ['document', 'CNPJ'], ['email', 'E-mail', 'email'], ['printColor', 'Cor do documento', 'color'], ['dailyGoal', 'Meta diária (R$)', 'currency'], ['monthlyGoal', 'Meta mensal (R$)', 'currency'], ['returnMessage', 'Mensagem de pós-venda', 'textarea']],
 }
 const appointmentFields = fields.orders.filter(([name]) => ['vehicleId', 'serviceId', 'date', 'time', 'notes'].includes(name))
@@ -77,7 +78,7 @@ const config = {
   staff: [['Nome', 'Perfil'], row => [row.name, row.role]],
   customers: [['Nome', 'Telefone'], row => [row.name, row.phone]],
   vehicles: [['Veículo', 'Placa', 'Porte', 'Cor', 'Proprietário'], (row, db) => [row.model, row.plate, row.size || 'A definir', row.color, db.customers.find(customer => customer.id === row.customerId)?.name]],
-  services: [['Serviço', 'Preço', 'Duração'], row => [row.name, serviceSummary(row, money), row.minutes + ' min']],
+  services: [['Serviço', 'Preço', 'Duração'], row => [row.name + (row.vehicleType === 'moto' ? ' · Moto' : row.vehicleType === 'car' ? ' · Carro' : ''), serviceSummary(row, money), row.minutes + ' min']],
 }
 
 async function preparePhoto(file) {
@@ -158,10 +159,13 @@ async function prepareLogo(file) {
 function RecordForm({ type, record, options, onSubmit, busy = false, cloudSettings = false, appointment = false, text = 'Salvar' }) {
   const [pricing, setPricing] = useState(record.prices ? 'sized' : 'fixed')
   const [vehicleId, setVehicleId] = useState(record.vehicleId)
+  const [vehicleType, setVehicleType] = useState(record.vehicleType || 'car')
   const [serviceId, setServiceId] = useState(record.serviceId)
   const [size, setSize] = useState('')
   const vehicle = options.catalogVehicles.find(item => item.id === vehicleId)
-  const service = options.catalogServices.find(item => item.id === serviceId)
+  const category = type === 'requests' ? vehicleType : vehicle?.vehicleType || 'car'
+  const availableServices = options.catalogServices.filter(item => !item.vehicleType || item.vehicleType === category || item.id === record.serviceId && vehicleId === record.vehicleId)
+  const service = availableServices.find(item => item.id === serviceId)
   const existing = record.id && record.vehicleId === vehicleId && record.serviceId === serviceId
   const selectedSize = existing ? record.vehicleSize : vehicle?.size || size
   const price = originalPrice(record, vehicle, service, selectedSize)
@@ -169,6 +173,14 @@ function RecordForm({ type, record, options, onSubmit, busy = false, cloudSettin
   return <form onSubmit={onSubmit} className="form">
     {type === 'settings' && <CompanyLogoField logo={record.logo} />}
     {(appointment ? appointmentFields : fields[type]).map(([name, label, kind = 'text']) => {
+      if (name === 'vehicleType') return <label key={name}>{label}
+        <select name={name} defaultValue={record.vehicleType || (type === 'services' ? 'all' : 'car')} onChange={event => {
+          setVehicleType(event.target.value)
+          setServiceId('')
+        }}>
+          {options[kind].map(([id, title]) => <option key={id} value={id}>{title}</option>)}
+        </select>
+      </label>
       if (name === 'pricing') return <div className="wide pricing-fields" key={name}>
         <label>{label}<select name="pricing" value={pricing} onChange={event => setPricing(event.target.value)}>
           {options.pricing.map(([id, title]) => <option key={id} value={id}>{title}</option>)}
@@ -179,7 +191,7 @@ function RecordForm({ type, record, options, onSubmit, busy = false, cloudSettin
       </div>
       if (name === 'serviceId') return <div key={name} className="pricing-fields">
         <label>{label}<select name={name} value={serviceId ?? ''} onChange={event => setServiceId(event.target.value)} required>
-          <option value="">Selecione</option>{options.services.map(([id, title]) => <option key={id} value={id}>{title}</option>)}
+          <option value="">Selecione</option>{availableServices.map(item => <option key={item.id} value={item.id}>{item.name} · {item.prices ? 'Por porte' : money(item.priceCents)}</option>)}
         </select></label>
         {needsSize && <label>Porte do veículo<select name="vehicleSize" value={size} onChange={event => setSize(event.target.value)} required>
           <option value="">Selecione</option>{sizes.map(item => <option key={item}>{item}</option>)}
@@ -194,7 +206,7 @@ function RecordForm({ type, record, options, onSubmit, busy = false, cloudSettin
       if (kind === 'checks') return <fieldset key={name} className="wide"><legend>{label}</legend>{inspection.map(item => <label className="check" key={item}><input type="checkbox" name={name} value={item} defaultChecked={record.condition?.includes(item)} />{item}</label>)}</fieldset>
       if (kind === 'photos') return <div key={name} className="wide"><label>{label}<input type="file" name={name} multiple accept="image/jpeg,image/png,image/webp" /></label><label>Tirar foto<input type="file" name="camera" accept="image/*" capture="environment" /></label>{record.photos?.map((photo, index) => <label className="check" key={index}><img className="thumb" src={photo} alt={'Foto ' + (index + 1) + ' da entrada'} /><input type="checkbox" name="removePhoto" value={index} />Remover</label>)}</div>
       return <label key={name} className={kind === 'textarea' ? 'wide' : ''}>{label}
-        {options[kind] ? <select name={name} onChange={name === 'vehicleId' ? event => { setVehicleId(event.target.value); setSize('') } : undefined} defaultValue={value} required={!optional}><option value="">Selecione</option>{options[kind].map(([id, caption]) => <option value={id} key={id}>{caption}</option>)}</select>
+        {options[kind] ? <select name={name} onChange={name === 'vehicleId' ? event => { setVehicleId(event.target.value); setServiceId(''); setSize('') } : undefined} defaultValue={value} required={!optional}><option value="">Selecione</option>{options[kind].map(([id, caption]) => <option value={id} key={id}>{caption}</option>)}</select>
           : kind === 'textarea' ? <textarea name={name} defaultValue={value} rows="3" />
             : <input name={name} readOnly={cloudSettings && name === 'document'} type={['currency', 'percent'].includes(kind) ? 'number' : kind} max={kind === 'percent' ? '100' : undefined} min={kind === 'currency' ? '0.01' : kind === 'percent' ? '0' : kind === 'number' ? '1' : undefined} step={kind === 'currency' ? '0.01' : kind === 'percent' ? '0' : undefined} defaultValue={kind === 'currency' && value !== '' ? value / 100 : kind === 'color' && !value ? '#246b55' : value} required={!optional} />}
       </label>
@@ -230,8 +242,19 @@ export default function App() {
 }
 
 function Business({ companyId, publicView, cloudSettings, switchCompany, logout, themeToggle }) {
-  const [localData, setDb] = useState(() => loadBusiness(companyId))
-  const db = cloudSettings ? { ...localData, settings: cloudSettings } : localData
+  const [snapshot, setSnapshot] = useState(null)
+  const [syncError, setSyncError] = useState(false)
+  const [legacy] = useState(() => {
+    try {
+      return readLegacyRecords(companyId)
+    } catch {
+      return null
+    }
+  })
+  const db = { ...(snapshot?.data ?? emptyRecords()), settings: cloudSettings }
+  const migration = useMemo(() => legacy && snapshot && mergeLegacyRecords(snapshot.data, legacy), [legacy, snapshot])
+
+  useEffect(() => watchRecords(companyId, setSnapshot, () => setSyncError(true)), [companyId])
   const [page, setPage] = useState(getPage)
   const [navigationPanel, setNavigationPanel] = useState(null)
   const [returnDays, setReturnDays] = useState(30)
@@ -283,7 +306,8 @@ function Business({ companyId, publicView, cloudSettings, switchCompany, logout,
     roles: ['Administrador', 'Atendimento', 'Operacional', 'Financeiro'].map(role => [role, role]),
     customers: db.customers.map(row => [row.id, row.name]),
     vehicles: db.vehicles.map(row => [row.id, row.model + ' · ' + row.plate]),
-    services: db.services.map(row => [row.id, row.name + ' · ' + (row.prices ? 'Por porte' : money(row.priceCents))]),
+    vehicleTypes: [['car', 'Carro'], ['moto', 'Moto']],
+    serviceTypes: [['all', 'Carros e motos'], ['car', 'Carros'], ['moto', 'Motos']],
     statuses: statuses.map(value => [value, value]),
     methods: ['Pix', 'Dinheiro', 'Cartão de crédito', 'Cartão de débito', 'Transferência'].map(value => [value, value]),
     payable: db.orders.filter(order => order.status !== 'Cancelado' && balance(order) > 0)
@@ -294,26 +318,32 @@ function Business({ companyId, publicView, cloudSettings, switchCompany, logout,
     setError('')
     setFeedback('')
     const existing = db[type].find(row => row.id === id)
-    setDialog({ type, appointment, record: existing ?? { date: page === 'agenda' && validAgendaRange && (today < agendaStart || today > agendaEnd) ? agendaStart : today, status: statuses[0] } })
+    setDialog({ revision: snapshot.revision, type, appointment, record: existing ?? { date: page === 'agenda' && validAgendaRange && (today < agendaStart || today > agendaEnd) ? agendaStart : today, status: statuses[0] } })
   }
 
-  function commit(next) {
-    try {
-      saveBusiness(companyId, cloudSettings ? { ...next, settings: localData.settings } : next)
-    } catch {
-      setError('O navegador não conseguiu salvar os dados locais.')
-      return
-    }
-    setDb(next)
-    setDialog(null)
+  async function commit(next, importing = false) {
+    if (saving || !snapshot) return
+    setSaving(true)
     setError('')
-    setFeedback('Registro salvo.')
+    try {
+      await saveRecords(companyId, snapshot.data, next, snapshot.revision)
+      setDialog(null)
+      setFeedback(importing ? 'Cadastros importados.' : 'Registro salvo.')
+    } catch (failure) {
+      setError(failure.code ? 'Não foi possível salvar. Confira sua conexão e tente novamente.' : failure.message)
+    } finally {
+      setSaving(false)
+    }
   }
 
   async function submit(event, type, previous, appointment = false) {
     event.preventDefault()
     setError('')
     if (saving) return
+    if (dialog?.revision != null && dialog.revision !== snapshot.revision) {
+      setError('Os dados mudaram desde a abertura do formulário. Feche e abra novamente para conferir as alterações.')
+      return
+    }
     const record = { ...previous }
     const formData = new FormData(event.currentTarget)
     for (const [name, , kind] of (appointment ? appointmentFields : fields[type])) {
@@ -359,7 +389,6 @@ function Business({ companyId, publicView, cloudSettings, switchCompany, logout,
         }
         return
       }
-      commit({ ...db, settings: record })
       return
     }
     record.id ??= crypto.randomUUID()
@@ -372,6 +401,7 @@ function Business({ companyId, publicView, cloudSettings, switchCompany, logout,
     }
     if (type === 'services') {
       delete record.pricing
+      if (record.vehicleType === 'all') delete record.vehicleType
       if (formData.get('pricing') === 'sized') {
         record.prices = Object.fromEntries(sizes.map(size => [size, Math.round(Number(formData.get(size)) * 100)]))
         delete record.priceCents
@@ -389,6 +419,10 @@ function Business({ companyId, publicView, cloudSettings, switchCompany, logout,
         return
       }
       if (previous.vehicleId !== vehicle.id || previous.serviceId !== service.id) {
+        if (service.vehicleType && service.vehicleType !== (vehicle.vehicleType || 'car')) {
+          setError('Selecione um serviço compatível com o veículo.')
+          return
+        }
         record.vehicleSize = vehicle.size || formData.get('vehicleSize')
         if (service.prices && !sizes.includes(record.vehicleSize)) {
           setError('Informe o porte do veículo.')
@@ -449,11 +483,12 @@ function Business({ companyId, publicView, cloudSettings, switchCompany, logout,
   }
 
   function confirm(source, row) {
+    if (saving || row.orderId) return
     const service = db.services.find(item => item.id === row.serviceId)
     const existingVehicle = db.vehicles.find(item => source === 'quotes' ? item.id === row.vehicleId : item.plate === row.plate)
     const existingCustomer = customerFor(existingVehicle) ?? db.customers.find(item => item.phone.replace(/\D/g, '') === row.phone?.replace(/\D/g, ''))
     const customer = existingCustomer ?? { id: crypto.randomUUID(), name: row.name, phone: row.phone }
-    const vehicle = existingVehicle ?? { id: crypto.randomUUID(), customerId: customer.id, plate: row.plate, model: row.model, size: row.size }
+    const vehicle = existingVehicle ?? { id: crypto.randomUUID(), customerId: customer.id, plate: row.plate, model: row.model, vehicleType: row.vehicleType, size: row.size }
     const vehicleSize = row.vehicleSize ?? (source === 'requests' ? vehicle.size || row.size : null)
     const original = row.originalPriceCents ?? row.priceCents ?? servicePrice(service, vehicleSize)
     if (original == null) {
@@ -501,7 +536,14 @@ function Business({ companyId, publicView, cloudSettings, switchCompany, logout,
   const noOrders = dialog?.type === 'payments' && !options.payable.length
   const noCustomers = dialog?.type === 'vehicles' && !db.customers.length
 
-  if (publicView) return <main className="booking"><div className="theme-header"><Brand />{themeToggle}</div><section><div className="section-head"><div><h1>{db.settings.name}</h1><p>{pageInfo.vitrine[1]}</p><p>Vitrine de demonstração neste navegador.</p></div></div>{feedback && <p className="notice" role="status">Solicitação registrada. Aguarde a confirmação da estética.</p>}{error && <p className="error" role="alert">{error}</p>}<RecordForm key={db.requests.length} type="requests" record={{ date: today }} options={options} onSubmit={event => submit(event, 'requests', {})} text="Solicitar agendamento" /></section><DeveloperCredit /></main>
+  if (syncError || !snapshot) return <main className="admin-screen">
+    <p role="status">{syncError ? 'Não foi possível carregar os cadastros da empresa.' : 'Carregando cadastros…'}</p>
+    {syncError && <button onClick={() => location.reload()}>Tentar novamente</button>}
+    {switchCompany && <button onClick={switchCompany}>Trocar empresa</button>}
+    <button onClick={logout}>Sair</button>
+  </main>
+
+  if (publicView) return <main className="booking"><div className="theme-header"><Brand />{themeToggle}</div><section><div className="section-head"><div><h1>{db.settings.name}</h1><p>{pageInfo.vitrine[1]}</p></div></div>{feedback && <p className="notice" role="status">Solicitação registrada. Aguarde a confirmação da estética.</p>}{error && <p className="error" role="alert">{error}</p>}<RecordForm key={db.requests.length} type="requests" busy={saving} record={{ date: today }} options={options} onSubmit={event => submit(event, 'requests', {})} text="Solicitar agendamento" /></section><DeveloperCredit /></main>
 
   if (printOrder) return <OrderDocument order={printOrder} company={db.settings} customer={customerFor(vehicleFor(printOrder))} vehicle={vehicleFor(printOrder)} onClose={() => setPrintOrder(null)} />
 
@@ -511,9 +553,16 @@ function Business({ companyId, publicView, cloudSettings, switchCompany, logout,
       <div className="workspace"><button onClick={() => setNavigationPanel('company')}>Gerenciar empresa</button></div>
     </aside>
     <main>
-      <header className="top"><span className="breadcrumb">Operação <b>/</b> {pageInfo[page][0]}</span><div className="mobile-brand"><Brand /></div><div className="top-actions"><span className="demo"><i /> {cloudSettings ? 'Operação local' : 'Demonstração local'}</span>{themeToggle}</div></header>
+      <header className="top"><span className="breadcrumb">Operação <b>/</b> {pageInfo[page][0]}</span><div className="mobile-brand"><Brand /></div><div className="top-actions">{themeToggle}</div></header>
       <div className="content">
         <div className="page-head"><div><h1>{pageInfo[page][0]}</h1><p>{pageInfo[page][1]}</p></div>{createType && <button className="primary" onClick={() => open(createType, undefined, page === 'agenda')}>＋ {page === 'agenda' ? 'Novo agendamento' : createType === 'orders' ? 'Nova ordem de serviço' : createType === 'payments' ? 'Registrar recebimento' : 'Novo ' + labels[createType]}</button>}</div>
+        {migration?.count > 0 && <section className="migration">
+          <h2>Cadastros deste navegador</h2>
+          <p>Há {migration.count} registros de {db.settings.name} para importar. Os registros já sincronizados têm prioridade.</p>
+          <button className="primary" disabled={saving} onClick={() => commit(migration.merged, true)}>{saving ? 'Salvando…' : 'Importar cadastros'}</button>
+        </section>}
+        {!legacy && <p className="error" role="alert">Não foi possível ler os cadastros antigos deste navegador.</p>}
+        {error && !dialog && page !== 'configuracoes' && <p className="error" role="alert">{error}</p>}
         {feedback && <p className="notice" role="status">{feedback}</p>}
         {page === 'inicio' && <>
           <div className="dashboard-periods" role="group" aria-label="Período do Dashboard">
@@ -545,9 +594,9 @@ function Business({ companyId, publicView, cloudSettings, switchCompany, logout,
         {collection && <section><div className="section-head"><h2>Cadastro de {pageInfo[page][0].toLowerCase()}</h2><input aria-label="Buscar cadastro" placeholder="Buscar cadastro" value={filter} onChange={event => setFilter(event.target.value)} /></div><Table columns={config[collection][0]} rows={db[collection].map(row => ({ id: row.id, cells: config[collection][1](row, db) })).filter(({ cells }) => matches(cells))} action={id => <button onClick={() => open(collection, id)}>Editar</button>} /></section>}
         {(page === 'orcamentos' || page === 'solicitacoes') && (() => {
           const source = page === 'orcamentos' ? 'quotes' : 'requests'
-          return <section><div className="section-head"><h2>{pageInfo[page][0]}</h2>{source === 'requests' && <a className="button" href={'#vitrine/' + companyId}>Abrir vitrine de demonstração</a>}</div>{error && <p className="error" role="alert">{error}</p>}<Table columns={['Veículo', 'Serviço', source === 'quotes' ? 'Valor proposto' : 'Telefone', 'Data', 'Situação']} rows={db[source].map(row => ({ id: row.id, cells: [source === 'quotes' ? vehicleFor(row)?.model : row.model + ' · ' + row.name, db.services.find(service => service.id === row.serviceId)?.name, source === 'quotes' ? money(row.priceCents) : row.phone, dateLabel(row.date) + ' · ' + row.time, row.orderId ? 'Confirmado' : 'Pendente'] }))} action={id => {
+          return <section><div className="section-head"><h2>{pageInfo[page][0]}</h2>{source === 'requests' && <a className="button" href={'#vitrine/' + companyId}>Abrir vitrine</a>}</div>{error && <p className="error" role="alert">{error}</p>}<Table columns={['Veículo', 'Serviço', source === 'quotes' ? 'Valor proposto' : 'Telefone', 'Data', 'Situação']} rows={db[source].map(row => ({ id: row.id, cells: [source === 'quotes' ? vehicleFor(row)?.model : row.model + ' · ' + row.name, db.services.find(service => service.id === row.serviceId)?.name, source === 'quotes' ? money(row.priceCents) : row.phone, dateLabel(row.date) + ' · ' + row.time, row.orderId ? 'Confirmado' : 'Pendente'] }))} action={id => {
             const row = db[source].find(item => item.id === id)
-            return row.orderId ? <button onClick={() => open('orders', row.orderId)}>Abrir OS</button> : <div className="actions">{source === 'quotes' && <button onClick={() => open(source, id)}>Editar</button>}<button onClick={() => confirm(source, row)}>Gerar OS</button></div>
+            return row.orderId ? <button onClick={() => open('orders', row.orderId)}>Abrir OS</button> : <div className="actions">{source === 'quotes' && <button onClick={() => open(source, id)}>Editar</button>}<button disabled={saving} onClick={() => confirm(source, row)}>Gerar OS</button></div>
           }} /></section>
         })()}
         {page === 'comissoes' && <section><div className="section-head"><h2>Comissões por funcionário</h2></div><Table columns={['Funcionário', 'Serviços entregues', 'Comissão acumulada']} rows={db.staff.map(person => {
