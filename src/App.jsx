@@ -513,19 +513,41 @@ function Business({ companyId, publicView, cloudSettings, switchCompany, logout,
     commit({ ...db, customers: existingCustomer ? db.customers : [...db.customers, customer], vehicles: existingVehicle ? db.vehicles : [...db.vehicles, vehicle], orders: [...db.orders, order], [source]: db[source].map(item => item.id === row.id ? { ...item, orderId: order.id } : item) })
   }
 
+  function completeService(order) {
+    if (saving || !['Agendado', 'Em execução'].includes(order.status)) return
+    const orders = db.orders.map(item => item.id === order.id ? { ...item, status: 'Pronto' } : item)
+    commit({ ...db, orders })
+  }
+
   function appointmentList(orders, showDate = false) {
     if (!orders.length) return <p className="empty">Nenhum agendamento neste período.</p>
 
     return <ul className="appointment-list">{orders.map(order => {
       const vehicle = vehicleFor(order)
-      return <li key={order.id}><button className="appointment-row" onClick={() => setDialog({ type: 'orders', record: order, details: true })}>
+      const detailed = page === 'agenda'
+      return <li key={order.id} className={detailed ? 'agenda-card' : undefined}>
+        <button className="appointment-row" onClick={() => setDialog({ type: 'orders', record: order, details: true })}>
         <span className="appointment-time"><strong>{order.time}</strong>{showDate && <small>{dateLabel(order.date).slice(0, 5)}</small>}</span>
         <span className="appointment-summary">
           <strong>{customerFor(vehicle)?.name || 'Cliente sem cadastro'}</strong>
           <small>{[vehicle?.model, vehicle?.plate].filter(Boolean).join(' · ')}</small>
         </span>
         <NavIcon path="M9 5l7 7-7 7" />
-      </button></li>
+        {detailed && <span className="agenda-service">
+          <span>{order.serviceName}</span>
+          <strong>{money(order.priceCents)}</strong>
+        </span>}
+        </button>
+        {detailed && <div className="agenda-actions">
+          <Status value={order.status} />
+          {['Agendado', 'Em execução'].includes(order.status) && <button
+            className="primary"
+            disabled={saving}
+            onClick={() => completeService(order)}
+            aria-label={'Concluir serviço de ' + (vehicle?.plate || order.serviceName)}
+          ><NavIcon path="M5 12l4 4L19 6" />Concluir serviço</button>}
+        </div>}
+      </li>
     })}</ul>
   }
 

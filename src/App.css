@@ -348,3 +348,11 @@ fieldset { border: 1px solid var(--control-border); border-radius: 8px; margin: 
 }
 .migration { padding: 1rem; margin-bottom: 1rem; }
 .migration p { margin: .6rem 0 1rem; color: var(--secondary); }
+.agenda-card { border: 1px solid var(--control-border); border-radius: 12px; background: var(--control); }
+.agenda-card .appointment-row { border: 0; padding: .75rem; border-radius: 12px 12px 0 0; }
+.agenda-service { grid-column: 1 / -1; display: flex; justify-content: space-between; gap: .6rem; align-items: baseline; font-weight: 500; }
+.agenda-service span { overflow-wrap: anywhere; }
+.agenda-service strong { white-space: nowrap; }
+.agenda-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; padding: .55rem .75rem; border-top: 1px solid var(--row-border); }
+.agenda-actions button { min-height: 44px; gap: .35rem; padding-inline: .65rem; }
+.agenda-actions .nav-icon { width: 1rem; height: 1rem; flex-basis: 1rem; }
