@@ -27,14 +27,10 @@ export async function signInAccount(username, password) {
     return await signInWithCustomToken(auth, token)
   } catch (error) {
     const messages = {
-      'auth/configuration-not-found': 'O Firebase Authentication ainda não foi inicializado neste projeto.',
-      'auth/operation-not-allowed': 'O projeto Firebase ainda não aceita login por token personalizado.',
-      'auth/invalid-api-key': 'A chave Web do Firebase está inválida ou bloqueada para este endereço.',
-      'auth/custom-token-mismatch': 'A chave do servidor e a configuração Web pertencem a projetos Firebase diferentes.',
-      'auth/network-request-failed': 'O navegador não conseguiu alcançar o Firebase. Confira a conexão.',
+      'auth/network-request-failed': 'Confira sua conexão e tente novamente.',
       'auth/unsupported-persistence-type': 'O navegador bloqueou o armazenamento da sessão. Verifique as configurações de privacidade.',
     }
-    throw new Error(messages[error.code] || 'O Firebase recusou o login (' + (error.code ?? 'erro sem código') + ').')
+    throw new Error(messages[error.code] || 'Não foi possível entrar. Tente novamente.')
   }
 }
 

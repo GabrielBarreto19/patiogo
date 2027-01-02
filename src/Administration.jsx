@@ -89,7 +89,7 @@ export default function Administration({ children, themeToggle }) {
         else setError('Esta conta não tem acesso ao PatioGo.')
       } catch (failure) {
         if (active && current === check) {
-          setError(failure.code === 'permission-denied' ? 'Esta conta não tem acesso ao PatioGo.' : 'Não foi possível verificar o acesso ao Firestore.')
+          setError(failure.code === 'permission-denied' ? 'Esta conta não tem acesso ao PatioGo.' : 'Não foi possível verificar seu acesso. Tente novamente.')
         }
       } finally {
         if (active && current === check) setChecking(false)
@@ -103,7 +103,7 @@ export default function Administration({ children, themeToggle }) {
     const onError = () => {
       setAccount(null)
       setCompanies(null)
-      setError('Não foi possível acessar as empresas no Firestore.')
+      setError('Não foi possível acessar as empresas.')
     }
     return account.role === 'platformAdmin'
       ? watchCompanies(setCompanies, onError)
@@ -187,7 +187,7 @@ export default function Administration({ children, themeToggle }) {
       setAdding(false)
       select(id)
     } catch {
-      setError('Não foi possível cadastrar a empresa no Firestore.')
+      setError('Não foi possível cadastrar a empresa.')
     } finally {
       setBusy(false)
     }

@@ -59,9 +59,6 @@ export default async function login(request, response) {
   } catch (failure) {
     const code = failure.code ?? failure.errorInfo?.code
     console.error('[PatioGo] Falha no login em ' + stage, code ?? 'erro sem código')
-    let error = 'Falha no login durante ' + stage + '. Consulte o terminal do servidor.'
-    if (code === 'ENOENT') error = 'O servidor não encontrou o arquivo da chave do Firebase.'
-    if (code === 'patiogo/wrong-project') error = 'A chave do servidor pertence a outro projeto Firebase.'
-    return respond(response, 503, { error })
+    return respond(response, 503, { error: 'Não foi possível entrar agora. Tente novamente em alguns minutos.' })
   }
 }

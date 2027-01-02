@@ -351,9 +351,9 @@ function Business({ companyId, publicView, cloudSettings, switchCompany, logout,
         setSaving(true)
         try {
           await saveCloudSettings(companyId, record)
-          setFeedback('Dados da empresa salvos no Firestore.')
+          setFeedback('Alterações salvas.')
         } catch {
-          setError('Não foi possível salvar os dados da empresa no Firestore.')
+          setError('Não foi possível salvar os dados da empresa.')
         } finally {
           setSaving(false)
         }
