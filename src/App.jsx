@@ -262,6 +262,8 @@ function Business({ companyId, publicView, cloudSettings, switchCompany, logout,
   const [printOrder, setPrintOrder] = useState(null)
   const [saving, setSaving] = useState(false)
   const [period, setPeriod] = useState('today')
+  const [reportStart, setReportStart] = useState(today)
+  const [reportEnd, setReportEnd] = useState(today)
   const [agendaStart, setAgendaStart] = useState(today)
   const [agendaEnd, setAgendaEnd] = useState(() => daysBefore(today, -6))
   const [filter, setFilter] = useState('')
@@ -297,6 +299,11 @@ function Business({ companyId, publicView, cloudSettings, switchCompany, logout,
   const received = db.payments.reduce((sum, row) => sum + row.amountCents, 0)
   const spent = db.expenses.reduce((sum, row) => sum + row.amountCents, 0)
   const delivered = db.orders.filter(order => order.status === 'Entregue')
+  const validReport = Boolean(reportStart && reportEnd && reportStart <= reportEnd)
+  const inReport = date => date >= reportStart && date <= reportEnd
+  const reportOrders = delivered.filter(order => inReport(order.deliveredDate ?? order.date))
+  const reportReceived = db.payments.filter(row => inReport(row.date)).reduce((sum, row) => sum + row.amountCents, 0)
+  const reportSpent = db.expenses.filter(row => inReport(row.date)).reduce((sum, row) => sum + row.amountCents, 0)
   const options = {
     catalogServices: db.services,
     catalogVehicles: db.vehicles,
@@ -514,8 +521,8 @@ function Business({ companyId, publicView, cloudSettings, switchCompany, logout,
   }
 
   function completeService(order) {
-    if (saving || !['Agendado', 'Em execução'].includes(order.status)) return
-    const orders = db.orders.map(item => item.id === order.id ? { ...item, status: 'Pronto' } : item)
+    if (saving || !['Agendado', 'Em execução', 'Pronto'].includes(order.status)) return
+    const orders = db.orders.map(item => item.id === order.id ? { ...item, status: 'Entregue', deliveredDate: today } : item)
     commit({ ...db, orders })
   }
 
@@ -540,12 +547,12 @@ function Business({ companyId, publicView, cloudSettings, switchCompany, logout,
         </button>
         {detailed && <div className="agenda-actions">
           <Status value={order.status} />
-          {['Agendado', 'Em execução'].includes(order.status) && <button
+          {['Agendado', 'Em execução', 'Pronto'].includes(order.status) && <button
             className="primary"
             disabled={saving}
             onClick={() => completeService(order)}
-            aria-label={'Concluir serviço de ' + (vehicle?.plate || order.serviceName)}
-          ><NavIcon path="M5 12l4 4L19 6" />Concluir serviço</button>}
+            aria-label={'Marcar como entregue · ' + (vehicle?.plate || order.serviceName)}
+          ><NavIcon path="M5 12l4 4L19 6" />Marcar como entregue</button>}
         </div>}
       </li>
     })}</ul>
@@ -649,10 +656,15 @@ function Business({ companyId, publicView, cloudSettings, switchCompany, logout,
           return { id: person.id, cells: [person.name, orders.length, money(orders.reduce((sum, order) => sum + Math.round(order.priceCents * (order.commission ?? 0) / 100), 0))] }
         })} /></section>}
         {page === 'relatorios' && <>
-          <div className="metrics"><article>Recebimentos<strong>{money(received)}</strong></article><article>Despesas<strong>{money(spent)}</strong></article><article>Resultado de caixa<strong>{money(received - spent)}</strong></article><article>Ordens entregues<strong>{delivered.length}</strong></article></div>
+          <div className="agenda-range">
+            <label>Data inicial<input type="date" value={reportStart} onChange={event => setReportStart(event.target.value)} /></label>
+            <label>Data final<input type="date" value={reportEnd} onChange={event => setReportEnd(event.target.value)} /></label>
+          </div>
+          {!validReport ? <p role="alert" className="error">Informe as duas datas. A data final deve ser igual ou posterior à inicial.</p> : <>
+          <div className="metrics"><article>Recebimentos<strong>{money(reportReceived)}</strong></article><article>Despesas<strong>{money(reportSpent)}</strong></article><article>Resultado de caixa<strong>{money(reportReceived - reportSpent)}</strong></article><article>Ordens entregues<strong>{reportOrders.length}</strong></article></div>
           <section><div className="section-head"><h2>Metas de recebimento</h2></div><Table columns={['Período', 'Recebido', 'Meta']} rows={[['Hoje', today, db.settings.dailyGoal], ['Este mês', today.slice(0, 7), db.settings.monthlyGoal]].map(([label, prefix, goal]) => ({ id: label, cells: [label, money(db.payments.filter(payment => payment.date.startsWith(prefix)).reduce((sum, payment) => sum + payment.amountCents, 0)), goal ? money(goal) : 'A definir'] }))} /></section>
           <section><div className="section-head"><h2>Serviços entregues</h2></div><Table columns={['Serviço', 'Quantidade', 'Valor das ordens']} rows={db.services.map(service => {
-            const orders = delivered.filter(row => row.serviceId === service.id)
+            const orders = reportOrders.filter(row => row.serviceId === service.id)
             return { id: service.id, orders, total: orders.reduce((sum, order) => sum + order.priceCents, 0), count: orders.length, name: service.name }
           }).sort((a, b) => b.total - a.total).flatMap(row => {
             const totals = [{ id: row.id, cells: [row.name, row.count, money(row.total)] }]
@@ -662,6 +674,7 @@ function Business({ companyId, publicView, cloudSettings, switchCompany, logout,
             }
             return totals
           })} /></section>
+          </>}
         </>}
         {page === 'pos-venda' && <section><div className="section-head"><h2>Clientes para retorno</h2><label className="day">Última entrega há <select value={returnDays} onChange={event => setReturnDays(Number(event.target.value))}>{[30, 60, 90].map(days => <option key={days} value={days}>{days} dias ou mais</option>)}</select></label></div><Table columns={['Cliente', 'Último atendimento', 'Contato']} rows={db.customers.flatMap(person => {
           const last = delivered.filter(order => customerFor(vehicleFor(order))?.id === person.id).map(order => order.deliveredDate ?? order.date).sort().at(-1)
