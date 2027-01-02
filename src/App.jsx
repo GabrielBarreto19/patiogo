@@ -287,7 +287,7 @@ function Business({ companyId, publicView, cloudSettings, switchCompany, logout,
   const balance = order => Math.max(0, order.priceCents - paid(order.id))
   const validAgendaRange = Boolean(agendaStart && agendaEnd && agendaStart <= agendaEnd)
   const agendaDays = new Map()
-  const agendaOrders = db.orders.filter(order => validAgendaRange && order.date >= agendaStart && order.date <= agendaEnd)
+  const agendaOrders = db.orders.filter(order => validAgendaRange && order.status !== 'Cancelado' && order.date >= agendaStart && order.date <= agendaEnd)
     .sort((a, b) => a.date.localeCompare(b.date) || a.time.localeCompare(b.time))
   for (const order of agendaOrders) {
     if (!agendaDays.has(order.date)) agendaDays.set(order.date, [])
@@ -440,6 +440,10 @@ function Business({ companyId, publicView, cloudSettings, switchCompany, logout,
         setError('O veículo de uma ordem com recebimentos precisa ser mantido.')
         return
       }
+      if (record.status !== 'Cancelado' && db.quotes.some(quote => quote.orderId === record.id && quote.cancelled)) {
+        setError('O orçamento foi cancelado. Crie um novo atendimento para reservar outro horário.')
+        return
+      }
       record.priceCents = record.negotiatedPriceCents ?? record.originalPriceCents
       if (record.priceCents < paid(record.id) || (record.status === 'Cancelado' && paid(record.id) > 0)) {
         setError('Esta alteração é incompatível com os recebimentos já registrados.')
@@ -482,8 +486,18 @@ function Business({ companyId, publicView, cloudSettings, switchCompany, logout,
     commit({ ...db, vehicles, [type]: rows })
   }
 
+  function cancelQuote(quote) {
+    const order = db.orders.find(item => item.id === quote.orderId)
+    if (saving || quote.cancelled || (quote.orderId && (!order || order.status !== 'Agendado' || paid(order.id)))) return
+    const message = order ? 'Cancelar o orçamento e retirar o agendamento da agenda?' : 'Cancelar este orçamento?'
+    if (!window.confirm(message)) return
+    const quotes = db.quotes.map(item => item.id === quote.id ? { ...item, cancelled: true } : item)
+    const orders = db.orders.map(item => item.id === order?.id ? { ...item, status: 'Cancelado' } : item)
+    commit({ ...db, quotes, orders })
+  }
+
   function confirm(source, row) {
-    if (saving || row.orderId) return
+    if (saving || row.orderId || row.cancelled) return
     const service = db.services.find(item => item.id === row.serviceId)
     const existingVehicle = db.vehicles.find(item => source === 'quotes' ? item.id === row.vehicleId : item.plate === row.plate)
     const existingCustomer = customerFor(existingVehicle) ?? db.customers.find(item => item.phone.replace(/\D/g, '') === row.phone?.replace(/\D/g, ''))
@@ -525,9 +539,9 @@ function Business({ companyId, publicView, cloudSettings, switchCompany, logout,
   const start = period === 'week' ? daysBefore(today, 6) : period === 'yesterday' ? daysBefore(today, 1) : today
   const end = period === 'yesterday' ? start : today
   const inPeriod = row => row.date >= start && row.date <= end
-  const periodOrders = db.orders.filter(inPeriod).sort((a, b) => b.date.localeCompare(a.date) || a.time.localeCompare(b.time))
+  const periodOrders = db.orders.filter(order => inPeriod(order) && order.status !== 'Cancelado').sort((a, b) => b.date.localeCompare(a.date) || a.time.localeCompare(b.time))
   const metrics = [
-    ['▦', 'Agendamentos', periodOrders.filter(row => row.status !== 'Cancelado').length],
+    ['▦', 'Agendamentos', periodOrders.length],
     ['▤', 'Em execução', periodOrders.filter(row => row.status === 'Em execução').length],
     ['✓', 'Prontos para entrega', periodOrders.filter(row => row.status === 'Pronto').length],
     ['◈', 'Recebimentos', money(db.payments.filter(inPeriod).reduce((sum, row) => sum + row.amountCents, 0))],
@@ -594,9 +608,18 @@ function Business({ companyId, publicView, cloudSettings, switchCompany, logout,
         {collection && <section><div className="section-head"><h2>Cadastro de {pageInfo[page][0].toLowerCase()}</h2><input aria-label="Buscar cadastro" placeholder="Buscar cadastro" value={filter} onChange={event => setFilter(event.target.value)} /></div><Table columns={config[collection][0]} rows={db[collection].map(row => ({ id: row.id, cells: config[collection][1](row, db) })).filter(({ cells }) => matches(cells))} action={id => <button onClick={() => open(collection, id)}>Editar</button>} /></section>}
         {(page === 'orcamentos' || page === 'solicitacoes') && (() => {
           const source = page === 'orcamentos' ? 'quotes' : 'requests'
-          return <section><div className="section-head"><h2>{pageInfo[page][0]}</h2>{source === 'requests' && <a className="button" href={'#vitrine/' + companyId}>Abrir vitrine</a>}</div>{error && <p className="error" role="alert">{error}</p>}<Table columns={['Veículo', 'Serviço', source === 'quotes' ? 'Valor proposto' : 'Telefone', 'Data', 'Situação']} rows={db[source].map(row => ({ id: row.id, cells: [source === 'quotes' ? vehicleFor(row)?.model : row.model + ' · ' + row.name, db.services.find(service => service.id === row.serviceId)?.name, source === 'quotes' ? money(row.priceCents) : row.phone, dateLabel(row.date) + ' · ' + row.time, row.orderId ? 'Confirmado' : 'Pendente'] }))} action={id => {
+          return <section><div className="section-head"><h2>{pageInfo[page][0]}</h2>{source === 'requests' && <a className="button" href={'#vitrine/' + companyId}>Abrir vitrine</a>}</div>{error && <p className="error" role="alert">{error}</p>}<Table columns={['Veículo', 'Serviço', source === 'quotes' ? 'Valor proposto' : 'Telefone', 'Data', 'Situação']} rows={db[source].map(row => ({ id: row.id, cells: [source === 'quotes' ? vehicleFor(row)?.model : row.model + ' · ' + row.name, db.services.find(service => service.id === row.serviceId)?.name, source === 'quotes' ? money(row.priceCents) : row.phone, dateLabel(row.date) + ' · ' + row.time, row.cancelled || db.orders.some(order => order.id === row.orderId && order.status === 'Cancelado') ? 'Cancelado' : row.orderId ? 'Confirmado' : 'Pendente'] }))} action={id => {
             const row = db[source].find(item => item.id === id)
-            return row.orderId ? <button onClick={() => open('orders', row.orderId)}>Abrir OS</button> : <div className="actions">{source === 'quotes' && <button onClick={() => open(source, id)}>Editar</button>}<button disabled={saving} onClick={() => confirm(source, row)}>Gerar OS</button></div>
+            const order = db.orders.find(item => item.id === row.orderId)
+            if (row.cancelled || order?.status === 'Cancelado') return null
+            const canCancel = source === 'quotes' && (!row.orderId || (order?.status === 'Agendado' && !paid(order.id)))
+            return <div className="actions">
+              {row.orderId ? <button onClick={() => open('orders', row.orderId)}>Abrir OS</button> : <>
+                {source === 'quotes' && <button onClick={() => open(source, id)}>Editar</button>}
+                <button disabled={saving} onClick={() => confirm(source, row)}>Gerar OS</button>
+              </>}
+              {canCancel && <button disabled={saving} onClick={() => cancelQuote(row)}>Cancelar orçamento</button>}
+            </div>
           }} /></section>
         })()}
         {page === 'comissoes' && <section><div className="section-head"><h2>Comissões por funcionário</h2></div><Table columns={['Funcionário', 'Serviços entregues', 'Comissão acumulada']} rows={db.staff.map(person => {
