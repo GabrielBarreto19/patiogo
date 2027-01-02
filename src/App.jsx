@@ -328,6 +328,18 @@ function Business({ companyId, publicView, cloudSettings, switchCompany, logout,
     setDialog({ revision: snapshot.revision, type, appointment, record: existing ?? { date: page === 'agenda' && validAgendaRange && (today < agendaStart || today > agendaEnd) ? agendaStart : today, status: statuses[0] } })
   }
 
+  function settleDelivery(order, orders, vehicles = db.vehicles) {
+    const amountCents = balance(order)
+    const payments = amountCents ? [...db.payments, {
+      id: crypto.randomUUID(),
+      orderId: order.id,
+      date: order.deliveredDate ?? order.date,
+      amountCents,
+      method: 'Na entrega',
+    }] : db.payments
+    return commit({ ...db, orders, vehicles, payments })
+  }
+
   async function commit(next, importing = false) {
     if (saving || !snapshot) return
     setSaving(true)
@@ -490,6 +502,9 @@ function Business({ companyId, publicView, cloudSettings, switchCompany, logout,
       }
     }
     const rows = previous.id ? db[type].map(row => row.id === previous.id ? record : row) : [...db[type], record]
+    if (type === 'orders' && record.status === 'Entregue') {
+      return settleDelivery(record, rows, vehicles)
+    }
     commit({ ...db, vehicles, [type]: rows })
   }
 
@@ -522,8 +537,9 @@ function Business({ companyId, publicView, cloudSettings, switchCompany, logout,
 
   function completeService(order) {
     if (saving || !['Agendado', 'Em execução', 'Pronto'].includes(order.status)) return
-    const orders = db.orders.map(item => item.id === order.id ? { ...item, status: 'Entregue', deliveredDate: today } : item)
-    commit({ ...db, orders })
+    const deliveredOrder = { ...order, status: 'Entregue', deliveredDate: today }
+    const orders = db.orders.map(item => item.id === order.id ? deliveredOrder : item)
+    settleDelivery(deliveredOrder, orders)
   }
 
   function appointmentList(orders, showDate = false) {
@@ -547,12 +563,19 @@ function Business({ companyId, publicView, cloudSettings, switchCompany, logout,
         </button>
         {detailed && <div className="agenda-actions">
           <Status value={order.status} />
+          {order.status === 'Entregue' && (balance(order) > 0
+            ? <button disabled={saving} onClick={() => {
+              if (window.confirm('Registrar ' + money(balance(order)) + ' como recebido em ' + dateLabel(order.deliveredDate ?? order.date) + '?')) {
+                settleDelivery(order, db.orders)
+              }
+            }}>Quitar {money(balance(order))}</button>
+            : <strong>Pago</strong>)}
           {['Agendado', 'Em execução', 'Pronto'].includes(order.status) && <button
             className="primary"
             disabled={saving}
             onClick={() => completeService(order)}
-            aria-label={'Marcar como entregue · ' + (vehicle?.plate || order.serviceName)}
-          ><NavIcon path="M5 12l4 4L19 6" />Marcar como entregue</button>}
+            aria-label={'Entregar e quitar · ' + (vehicle?.plate || order.serviceName)}
+          ><NavIcon path="M5 12l4 4L19 6" />{balance(order) ? 'Entregar e quitar' : 'Marcar como entregue'}</button>}
         </div>}
       </li>
     })}</ul>
